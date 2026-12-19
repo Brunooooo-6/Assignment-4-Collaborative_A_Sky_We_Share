@@ -1,0 +1,22 @@
+import {fileURLToPath} from 'node:url';
+import express from 'express';
+import {createServer} from 'node:http';
+import {randomUUID} from 'node:crypto';
+import {Server} from 'socket.io';
+const app=express(), server=createServer(app);
+const io=new Server(server,{cors:{origin:process.env.CLIENT_ORIGIN || '*'}});
+app.use(express.static(fileURLToPath(new URL('./dist/', import.meta.url))));
+const stars=[], links=[], visitors=new Map();
+const palette=['#a9caff','#e1b4ff','#ffdb9e','#a5e4cf','#ffb5c5'];
+const valid=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1;
+const state=()=>({stars,links});
+const presence=()=>io.emit('visitors',[...visitors.values()]);
+io.on('connection',socket=>{
+ const user={id:socket.id,name:'Traveler '+randomUUID().slice(0,4),color:palette[Math.floor(Math.random()*palette.length)],cursor:null};
+ visitors.set(socket.id,user); socket.emit('sky',state()); presence();
+ socket.on('star:add',data=>{if(!data||!valid(data.x)||!valid(data.y)||typeof data.message!=='string'||!data.message.trim()||stars.length>=1000)return; stars.push({id:randomUUID(),creatorId:socket.id,name:user.name,x:data.x,y:data.y,message:data.message.trim().slice(0,160),color:palette.includes(data.color)?data.color:user.color});io.emit('sky',state());});
+ socket.on('link:add',data=>{if(!data)return;const a=stars.find(s=>s.id===data.from),b=stars.find(s=>s.id===data.to);if(!a||!b||a.creatorId===b.creatorId||links.some(l=>(l.from===a.id&&l.to===b.id)||(l.from===b.id&&l.to===a.id)))return;links.push({id:randomUUID(),from:a.id,to:b.id});io.emit('sky',state());});
+ socket.on('cursor',p=>{if(p===null||(p&&valid(p.x)&&valid(p.y))){user.cursor=p;socket.broadcast.volatile.emit('cursor',{id:socket.id,cursor:p});}});
+ socket.on('disconnect',()=>{visitors.delete(socket.id);presence();});
+});
+const port=process.env.PORT||3001; server.listen(port,'0.0.0.0',()=>console.log('Open http://localhost:'+port));
